@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OBS Output - Broadcast Graphics</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="/assets/i18n.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            width: 1920px;
+            height: 1080px;
+            background: transparent;
+            overflow: hidden;
+            position: relative;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        #outputContainer {
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        .graphic-object {
+            position: absolute;
+            transform-origin: center center;
+            will-change: transform, opacity;
+        }
+        .graphic-text {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .status-indicator {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ef4444;
+            z-index: 9999;
+            transition: background 0.3s;
+        }
+        .status-indicator.connected {
+            background: #10b981;
+            box-shadow: 0 0 8px #10b981;
+        }
+        /* Debug overlay - hidden by default */
+        .debug-info {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            color: rgba(255,255,255,0.3);
+            font-size: 10px;
+            z-index: 9999;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <div id="outputContainer"></div>
+        <button onclick="testRender()" style="position:fixed;bottom:10px;left:10px;z-index:9999;padding:10px 20px;background:#2d5af0;color:white;border:none;border-radius:5px;cursor:pointer;font-family:Inter;font-size:14px;">Test Render</button>
+    <div id="statusIndicator" class="status-indicator"></div>
+    <div id="debugInfo" class="debug-info"></div>
+
+    <script>
+        const socket = io();
+        let currentGraphic = null;
+        let activeObjects = [];
+        let isExiting = false;
+
+        // Register as output client
+        socket.emit('register', { clientType: 'output' });
+
+        socket.on('connect', () => {
+            document.getElementById('statusIndicator').classList.add('connected');
+            console.log(I18N.t('outputConnected'));
+        });
+
+        socket.on('disconnect', () => {
+            document.getElementById('statusIndicator').classList.remove('connected');
+            console.log('Disconnected from broadcast server');
+        });
+
+        // Show graphic with entrance animation
+        socket.on('showGraphic', (data) => {
+            if (isExiting) return;
+
+            console.log('Show graphic received:', data.presetId);
+            renderGraphic(data.layoutData);
+            currentGraphic = data;
+        });
+
+        // Exit animation
+        socket.on('exitGraphic', (data) => {
+            if (!currentGraphic || currentGraphic.presetId !== data.presetId) return;
+
+            isExiting = true;
+            console.log('Exit graphic received:', data.presetId);
+
+            // Play exit animations for all objects
+            const exitPromises = activeObjects.map(obj => {
+                return new Promise(resolve => {
+                    const exitType = obj.dataset.exit || 'fadeOut';
+                    const duration = parseInt(obj.dataset.duration) || 1000;
+                    const easing = obj.dataset.easing || 'power2.inOut';
+                    const delay = parseInt(obj.dataset.delay) || 0;
+
+                    setTimeout(() => {
+                        animateExit(obj, exitType, duration / 1000, easing, resolve);
+                    }, delay);
+                });
+            });
+
+            Promise.all(exitPromises).then(() => {
+                clearGraphic();
+                isExiting = false;
+            });
+        });
+
+        // Hide graphic immediately
+        socket.on('graphicHidden', () => {
+            clearGraphic();
+            isExiting = false;
+        });
+
+        // Preview updates (live editing)
+        socket.on('previewGraphic', (data) => {
+            renderGraphic(data.layoutData);
+        });
+
+        // Update active graphic
+        socket.on('updateGraphic', (data) => {
+            if (currentGraphic && currentGraphic.presetId === data.presetId) {
+                renderGraphic(data.layoutData);
+            }
+        });
+
+
+        // Manual test function for debugging
+        function testRender() {
+            console.log('[Output] Running manual test render...');
+            const testData = {
+                version: '1.0.0',
+                width: 1920,
+                height: 1080,
+                objects: [
+                    {
+                        type: 'Rect',
+                        id: 'test_rect',
+                        name: 'test_rect',
+                        x: 100,
+                        y: 100,
+                        width: 300,
+                        height: 100,
+                        rotation: 0,
+                        fill: '#ff0000',
+                        stroke: 'transparent',
+                        strokeWidth: 0,
+                        opacity: 1,
+                        visible: true,
+                        entrance: 'fadeIn',
+                        exit: 'fadeOut',
+                        duration: 1000,
+                        delay: 0,
+                        easing: 'power2.inOut'
+                    },
+                    {
+                        type: 'Text',
+                        id: 'test_text',
+                        name: 'test_text',
+                        x: 100,
+                        y: 220,
+                        width: null,
+                        height: null,
+                        rotation: 0,
+                        fill: '#ffffff',
+                        stroke: 'transparent',
+                        strokeWidth: 0,
+                        opacity: 1,
+                        visible: true,
+                        text: 'TEST TEXT - If you see this, rendering works!',
+                        fontSize: 48,
+                        fontFamily: 'Inter',
+                        fontStyle: 'bold',
+                        align: 'left',
+                        letterSpacing: 0,
+                        lineHeight: 1.2,
+                        entrance: 'slideRight',
+                        exit: 'fadeOut',
+                        duration: 1000,
+                        delay: 0,
+                        easing: 'power2.inOut'
+                    }
+                ]
+            };
+            renderGraphic(testData);
+        }
+
+        function renderGraphic(layoutData) {
+            console.log('[Output] renderGraphic called with:', layoutData);
+            console.log('[Output] layoutData.objects:', layoutData ? layoutData.objects : 'null');
+            const container = document.getElementById('outputContainer');
+
+            // Clear existing content if not in exit animation
+            if (!isExiting) {
+                container.innerHTML = '';
+                activeObjects = [];
+            }
+
+            if (!layoutData) {
+                console.warn('[Output] layoutData is null/undefined');
+                return;
+            }
+
+            if (!layoutData.objects) {
+                console.warn('[Output] layoutData.objects is missing');
+                return;
+            }
+
+            console.log('[Output] Processing', layoutData.objects.length, 'objects');
+
+            let renderedCount = 0;
+            layoutData.objects.forEach((objData, index) => {
+                if (!objData.visible) {
+                    console.log('[Output] Skipping object', index, '- not visible');
+                    return;
+                }
+
+                console.log('[Output] Creating element for object', index, ':', objData.type, objData.id);
+                const el = createElement(objData);
+                if (el) {
+                    container.appendChild(el);
+                    activeObjects.push(el);
+                    renderedCount++;
+
+                    // Play entrance animation
+                    const entrance = objData.entrance || 'none';
+                    if (entrance !== 'none' && !isExiting) {
+                        const duration = objData.duration || 1000;
+                        const delay = objData.delay || 0;
+                        const easing = objData.easing || 'power2.inOut';
+
+                        setTimeout(() => {
+                            animateEntrance(el, entrance, duration / 1000, easing);
+                        }, delay + (index * 100)); // Stagger entrances
+                    }
+                } else {
+                    console.warn('[Output] createElement returned null for object', index, objData.type);
+                }
+            });
+
+            console.log('[Output] Rendered', renderedCount, 'objects to output');
+
+            // Verify elements are in DOM
+            console.log('[Output] DOM children count:', container.children.length);
+            console.log('[Output] DOM children:', Array.from(container.children).map(el => ({
+                tag: el.tagName,
+                class: el.className,
+                left: el.style.left,
+                top: el.style.top,
+                width: el.style.width,
+                height: el.style.height,
+                bg: el.style.backgroundColor,
+                opacity: el.style.opacity,
+                text: el.textContent ? el.textContent.substring(0, 30) : ''
+            })));
+
+            updateDebugInfo();
+        }
+
+        function createElement(objData) {
+            console.log('[Output] createElement called for type:', objData.type);
+            let el;
+
+            switch(objData.type) {
+                case 'Rect':
+                    el = document.createElement('div');
+                    el.style.width = objData.width + 'px';
+                    el.style.height = objData.height + 'px';
+                    el.style.backgroundColor = objData.fill || 'transparent';
+                    if (objData.stroke && objData.stroke !== 'transparent') {
+                        el.style.border = `${objData.strokeWidth}px solid ${objData.stroke}`;
+                    }
+                    break;
+
+                case 'Circle':
+                    el = document.createElement('div');
+                    el.style.width = (objData.radius * 2) + 'px';
+                    el.style.height = (objData.radius * 2) + 'px';
+                    el.style.backgroundColor = objData.fill || 'transparent';
+                    el.style.borderRadius = '50%';
+                    if (objData.stroke && objData.stroke !== 'transparent') {
+                        el.style.border = `${objData.strokeWidth}px solid ${objData.stroke}`;
+                    }
+                    break;
+
+                case 'Text':
+                    el = document.createElement('div');
+                    el.className = 'graphic-text';
+                    el.textContent = objData.text || '';
+                    el.style.fontSize = (objData.fontSize || 24) + 'px';
+                    el.style.fontFamily = objData.fontFamily || 'Inter';
+                    el.style.fontWeight = objData.fontWeight || 'normal';
+                    el.style.color = objData.fill || '#ffffff';
+                    el.style.textAlign = objData.align || 'left';
+                    el.style.letterSpacing = (objData.letterSpacing || 0) + 'px';
+                    el.style.lineHeight = objData.lineHeight || 1.2;
+
+                    // Handle widget types
+                    if (objData.widgetType === 'clock') {
+                        el.dataset.widgetType = 'clock';
+                        startClockUpdate(el);
+                    } else if (objData.widgetType === 'date') {
+                        el.dataset.widgetType = 'date';
+                        startDateUpdate(el);
+                    }
+                    break;
+
+                case 'Line':
+                    el = document.createElement('div');
+                    el.style.width = '100%';
+                    el.style.height = '0';
+                    el.style.borderTop = `${objData.strokeWidth}px solid ${objData.stroke || '#2d5af0'}`;
+                    // Calculate rotation based on points
+                    if (objData.points && objData.points.length >= 4) {
+                        const dx = objData.points[2] - objData.points[0];
+                        const dy = objData.points[3] - objData.points[1];
+                        const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+                        el.style.transform = `rotate(${angle}deg)`;
+                    }
+                    break;
+
+                default:
+                    console.warn('[Output] Unknown object type:', objData.type, '- returning null');
+                    return null;
+            }
+
+            if (!el) return null;
+
+            // Common properties
+            el.className = (el.className || '') + ' graphic-object';
+            el.style.left = objData.x + 'px';
+            el.style.top = objData.y + 'px';
+            el.style.opacity = objData.opacity || 1;
+            el.style.transform = `rotate(${objData.rotation || 0}deg)`;
+            el.style.zIndex = objData.zIndex || 0;
+
+            // Animation data
+            el.dataset.entrance = objData.entrance || 'none';
+            el.dataset.exit = objData.exit || 'none';
+            el.dataset.duration = objData.duration || 1000;
+            el.dataset.delay = objData.delay || 0;
+            el.dataset.easing = objData.easing || 'power2.inOut';
+            el.dataset.id = objData.id;
+
+            return el;
+        }
+
+        function animateEntrance(el, type, duration, easing) {
+            switch(type) {
+                case 'fadeIn':
+                    gsap.fromTo(el, { opacity: 0 }, { opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'slideLeft':
+                    gsap.fromTo(el, { x: '-=200', opacity: 0 }, { x: '+=200', opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'slideRight':
+                    gsap.fromTo(el, { x: '+=200', opacity: 0 }, { x: '-=200', opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'slideUp':
+                    gsap.fromTo(el, { y: '+=100', opacity: 0 }, { y: '-=100', opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'slideDown':
+                    gsap.fromTo(el, { y: '-=100', opacity: 0 }, { y: '+=100', opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'scaleIn':
+                    gsap.fromTo(el, { scale: 0, opacity: 0 }, { scale: 1, opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+                case 'zoomIn':
+                    gsap.fromTo(el, { scale: 0.5, opacity: 0 }, { scale: 1, opacity: parseFloat(el.style.opacity) || 1, duration, ease: easing });
+                    break;
+            }
+        }
+
+        function animateExit(el, type, duration, easing, onComplete) {
+            switch(type) {
+                case 'fadeOut':
+                    gsap.to(el, { opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'slideLeft':
+                    gsap.to(el, { x: '-=200', opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'slideRight':
+                    gsap.to(el, { x: '+=200', opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'slideUp':
+                    gsap.to(el, { y: '-=100', opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'slideDown':
+                    gsap.to(el, { y: '+=100', opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'scaleOut':
+                    gsap.to(el, { scale: 0, opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                case 'zoomOut':
+                    gsap.to(el, { scale: 0.5, opacity: 0, duration, ease: easing, onComplete });
+                    break;
+                default:
+                    gsap.to(el, { opacity: 0, duration: 0.3, onComplete });
+                    break;
+            }
+        }
+
+        function clearGraphic() {
+            const container = document.getElementById('outputContainer');
+            container.innerHTML = '';
+            activeObjects = [];
+            currentGraphic = null;
+            updateDebugInfo();
+        }
+
+        function startClockUpdate(el) {
+            const updateClock = () => {
+                if (!el.parentElement) return;
+                el.textContent = new Date().toLocaleTimeString();
+            };
+            updateClock();
+            el._clockInterval = setInterval(updateClock, 1000);
+        }
+
+        function startDateUpdate(el) {
+            const updateDate = () => {
+                if (!el.parentElement) return;
+                el.textContent = new Date().toLocaleDateString('en-US', { 
+                    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' 
+                });
+            };
+            updateDate();
+            el._dateInterval = setInterval(updateDate, 60000);
+        }
+
+        function updateDebugInfo() {
+            const debug = document.getElementById('debugInfo');
+            if (currentGraphic) {
+                debug.textContent = `Active: ${currentGraphic.presetId} | Objects: ${activeObjects.length}`;
+            } else {
+                debug.textContent = 'No active graphic';
+            }
+        }
+
+        // Clean up intervals when elements are removed
+        const observer = new MutationObserver((mutations) => {
+            mutations.forEach((mutation) => {
+                mutation.removedNodes.forEach((node) => {
+                    if (node._clockInterval) clearInterval(node._clockInterval);
+                    if (node._dateInterval) clearInterval(node._dateInterval);
+                });
+            });
+        });
+
+        observer.observe(document.getElementById('outputContainer'), { childList: true });
+
+        // Prevent scroll and zoom
+        document.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey) {
+                if (e.key === '+' || e.key === '-' || e.key === '0') {
+                    e.preventDefault();
+                }
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Control Panel - Professional Lower Third System</title>
+    <script src="https://unpkg.com/tailwindcss-cdn@3.4.10/tailwindcss.js"></script>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="/assets/i18n.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        obs: {
+                            dark: '#0f0f0f',
+                            panel: '#1a1a1a',
+                            accent: '#2d5af0',
+                            accentHover: '#1e4ad0',
+                            border: '#2a2a2a',
+                            text: '#e0e0e0',
+                            muted: '#888888'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0f0f0f; color: #e0e0e0; font-family: 'Inter', sans-serif; }
+        .preset-card { transition: all 0.3s ease; }
+        .preset-card:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0,0,0,0.3); }
+        .preset-card.active { border: 2px solid #2d5af0; }
+        .btn-primary { background: linear-gradient(135deg, #2d5af0, #1e4ad0); }
+        .btn-primary:hover { background: linear-gradient(135deg, #3d6aff, #2d5af0); }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        .status-indicator { width: 8px; height: 8px; border-radius: 50%; }
+        .status-active { background-color: #10b981; box-shadow: 0 0 8px #10b981; }
+        .status-inactive { background-color: #6b7280; }
+        .thumbnail-placeholder { background: linear-gradient(135deg, #1a1a1a, #2a2a2a); }
+        .modal-overlay { backdrop-filter: blur(8px); }
+    </style>
+</head>
+<body class="min-h-screen">
+    <!-- Header -->
+    <header class="bg-obs-panel border-b border-obs-border sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center space-x-4">
+                    <div class="w-8 h-8 bg-obs-accent rounded-lg flex items-center justify-center">
+                        <i class="fas fa-tv text-white text-sm"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-lg font-semibold text-white" data-i18n="title">Broadcast Graphics</h1>
+                        <p class="text-xs text-obs-muted" data-i18n="subtitle">Professional Lower Third System</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center space-x-3">
+                    <div class="flex items-center space-x-1 bg-obs-dark rounded-lg border border-obs-border p-1">
+                        <button onclick="I18N.setLang('en')" class="px-2 py-1 text-xs rounded hover:bg-obs-border text-obs-muted hover:text-white transition-colors" id="lang-en">EN</button>
+                        <button onclick="I18N.setLang('es')" class="px-2 py-1 text-xs rounded hover:bg-obs-border text-obs-muted hover:text-white transition-colors" id="lang-es">ES</button>
+                    </div>
+                    <div class="flex items-center space-x-2 px-3 py-1.5 bg-obs-dark rounded-lg border border-obs-border">
+                        <div id="connectionStatus" class="status-indicator status-inactive"></div>
+                        <span id="connectionText" class="text-xs text-obs-muted">Disconnected</span>
+                    </div>
+                    <button onclick="hideCurrentGraphic()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium transition-colors flex items-center space-x-2">
+                        <i class="fas fa-eye-slash"></i>
+                        <span>Hide</span>
+                    </button>
+                    <a href="/editor" target="_blank" class="px-4 py-2 btn-primary text-white rounded-lg text-sm font-medium transition-colors flex items-center space-x-2">
+                        <i class="fas fa-pen-nib"></i>
+                        <span>New Design</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <!-- Quick Stats -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+            <div class="bg-obs-panel rounded-xl p-4 border border-obs-border">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-obs-muted uppercase tracking-wider" data-i18n="totalPresets">Total Presets</p>
+                        <p id="totalPresets" class="text-2xl font-bold text-white mt-1">0</p>
+                    </div>
+                    <div class="w-10 h-10 bg-blue-500/10 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-layer-group text-blue-400"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-obs-panel rounded-xl p-4 border border-obs-border">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-obs-muted uppercase tracking-wider" data-i18n="activeNow">Active Now</p>
+                        <p id="activePresets" class="text-2xl font-bold text-green-400 mt-1">0</p>
+                    </div>
+                    <div class="w-10 h-10 bg-green-500/10 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-play text-green-400"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-obs-panel rounded-xl p-4 border border-obs-border">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-obs-muted uppercase tracking-wider" data-i18n="lastModified">Last Modified</p>
+                        <p id="lastModified" class="text-sm font-medium text-white mt-1">-</p>
+                    </div>
+                    <div class="w-10 h-10 bg-purple-500/10 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-clock text-purple-400"></i>
+                    </div>
+                </div>
+            </div>
+            <div class="bg-obs-panel rounded-xl p-4 border border-obs-border">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-obs-muted uppercase tracking-wider" data-i18n="outputStatus">Output Status</p>
+                        <p id="outputStatus" class="text-sm font-medium text-white mt-1">Ready</p>
+                    </div>
+                    <div class="w-10 h-10 bg-orange-500/10 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-desktop text-orange-400"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Presets Grid -->
+        <div class="flex items-center justify-between mb-6">
+            <h2 class="text-xl font-semibold text-white" data-i18n="savedPresets">Saved Presets</h2>
+            <div class="flex items-center space-x-2">
+                <button onclick="refreshPresets()" class="p-2 text-obs-muted hover:text-white transition-colors rounded-lg hover:bg-obs-dark">
+                    <i class="fas fa-sync-alt"></i>
+                </button>
+                <div class="relative">
+                    <input type="text" id="searchPresets" placeholder="Search presets..." 
+                           class="bg-obs-dark border border-obs-border rounded-lg px-4 py-2 text-sm text-white placeholder-obs-muted focus:outline-none focus:border-obs-accent w-64">
+                    <i class="fas fa-search absolute right-3 top-2.5 text-obs-muted text-sm"></i>
+                </div>
+            </div>
+        </div>
+
+        <div id="presetsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            <!-- Presets will be loaded here -->
+        </div>
+
+        <!-- Empty State -->
+        <div id="emptyState" class="hidden text-center py-16">
+            <div class="w-20 h-20 bg-obs-dark rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-layer-group text-3xl text-obs-muted"></i>
+            </div>
+            <h3 class="text-lg font-medium text-white mb-2" data-i18n="noPresets">No Presets Yet</h3>
+            <p class="text-obs-muted mb-6" data-i18n="noPresetsDesc">Create your first lower third graphic to get started</p>
+            <a href="/editor" class="inline-flex items-center space-x-2 px-6 py-3 btn-primary text-white rounded-lg font-medium transition-colors">
+                <i class="fas fa-plus"></i>
+                <span>Create New Preset</span>
+            </a>
+        </div>
+    </main>
+
+    <!-- Delete Confirmation Modal -->
+    <div id="deleteModal" class="fixed inset-0 z-50 hidden">
+        <div class="absolute inset-0 bg-black/60 modal-overlay" onclick="closeDeleteModal()"></div>
+        <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-obs-panel border border-obs-border rounded-xl p-6 w-96 max-w-full shadow-2xl">
+            <div class="text-center">
+                <div class="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <i class="fas fa-trash-alt text-red-400 text-xl"></i>
+                </div>
+                <h3 class="text-lg font-semibold text-white mb-2" data-i18n="deleteConfirm">Delete Preset?</h3>
+                <p class="text-obs-muted text-sm mb-6" data-i18n="deleteDesc">This action cannot be undone. The preset will be permanently removed from the system.</p>
+                <div class="flex space-x-3">
+                    <button onclick="closeDeleteModal()" class="flex-1 px-4 py-2 bg-obs-dark hover:bg-obs-border text-white rounded-lg text-sm font-medium transition-colors">
+                        Cancel
+                    </button>
+                    <button id="confirmDeleteBtn" class="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium transition-colors">
+                        Delete
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toastContainer" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
+
+    <script src="/assets/i18n.js"></script>
+    <script>
+        const socket = io();
+        let presets = [];
+        let activePresetId = null;
+        let deleteTargetId = null;
+
+        // Register as control client
+        socket.emit('register', { clientType: 'control' });
+
+        // Connection status
+        socket.on('connect', () => {
+            document.getElementById('connectionStatus').className = 'status-indicator status-active';
+            document.getElementById('connectionText').textContent = I18N.t('connected');
+            showToast(I18N.t('connected'), 'success');
+            loadPresets();
+        });
+
+        socket.on('disconnect', () => {
+            document.getElementById('connectionStatus').className = 'status-indicator status-inactive';
+            document.getElementById('connectionText').textContent = I18N.t('disconnected');
+        });
+
+        // Load presets from server
+        async function loadPresets() {
+            try {
+                const response = await fetch('/api/presets');
+                const result = await response.json();
+
+                if (result.success) {
+                    presets = result.data;
+                    renderPresets();
+                    updateStats();
+                }
+            } catch (error) {
+                console.error('Error loading presets:', error);
+                showToast(I18N.t('failedLoad'), 'error');
+            }
+        }
+
+        function renderPresets() {
+            const grid = document.getElementById('presetsGrid');
+            const emptyState = document.getElementById('emptyState');
+            const searchTerm = document.getElementById('searchPresets').value.toLowerCase();
+
+            const filtered = presets.filter(p => 
+                p.name.toLowerCase().includes(searchTerm) ||
+                (p.tags && p.tags.toLowerCase().includes(searchTerm))
+            );
+
+            if (filtered.length === 0) {
+                grid.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+
+            grid.innerHTML = filtered.map(preset => {
+                const isActive = preset.is_active === 1;
+                const date = new Date(preset.updated_at).toLocaleDateString('en-US', {
+                    month: 'short', day: 'numeric', year: 'numeric'
+                });
+
+                return `
+                    <div class="preset-card bg-obs-panel rounded-xl border border-obs-border overflow-hidden ${isActive ? 'active' : ''}" data-id="${preset.id}">
+                        <div class="relative aspect-video thumbnail-placeholder">
+                            ${preset.thumbnail ? 
+                                `<img src="${preset.thumbnail}" alt="${preset.name}" class="w-full h-full object-cover">` :
+                                `<div class="w-full h-full flex items-center justify-center">
+                                    <i class="fas fa-image text-3xl text-obs-muted/30"></i>
+                                </div>`
+                            }
+                            <div class="absolute top-2 right-2 flex items-center space-x-1">
+                                ${isActive ? `<span class="px-2 py-1 bg-green-500/20 text-green-400 text-xs rounded-full font-medium">LIVE</span>` : ''}
+                            </div>
+                            <div class="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 hover:opacity-100 transition-opacity flex items-end justify-between p-3">
+                                <button onclick="showPreset('${preset.id}')" class="px-3 py-1.5 bg-obs-accent hover:bg-obs-accentHover text-white rounded-lg text-xs font-medium transition-colors flex items-center space-x-1">
+                                    <i class="fas fa-play"></i>
+                                    <span>Show</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="p-4">
+                            <div class="flex items-start justify-between mb-2">
+                                <div>
+                                    <h3 class="text-sm font-semibold text-white truncate">${preset.name}</h3>
+                                    <p class="text-xs text-obs-muted mt-0.5">${date}</p>
+                                </div>
+                                <div class="status-indicator ${isActive ? 'status-active' : 'status-inactive'}"></div>
+                            </div>
+                            <div class="flex items-center space-x-1 mt-3">
+                                <button onclick="showPreset('${preset.id}')" class="flex-1 py-1.5 bg-obs-accent/10 hover:bg-obs-accent/20 text-obs-accent rounded-lg text-xs font-medium transition-colors flex items-center justify-center space-x-1">
+                                    <i class="fas fa-play"></i>
+                                    <span>Show</span>
+                                </button>
+                                <button onclick="editPreset('${preset.id}')" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-xs transition-colors">
+                                    <i class="fas fa-pen"></i>
+                                </button>
+                                <button onclick="duplicatePreset('${preset.id}')" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-xs transition-colors">
+                                    <i class="fas fa-copy"></i>
+                                </button>
+                                <button onclick="confirmDelete('${preset.id}')" class="px-3 py-1.5 bg-obs-dark hover:bg-red-500/20 text-obs-muted hover:text-red-400 rounded-lg text-xs transition-colors">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateStats() {
+            document.getElementById('totalPresets').textContent = presets.length;
+            document.getElementById('activePresets').textContent = presets.filter(p => p.is_active === 1).length;
+
+            if (presets.length > 0) {
+                const latest = new Date(Math.max(...presets.map(p => new Date(p.updated_at))));
+                document.getElementById('lastModified').textContent = latest.toLocaleDateString('en-US', {
+                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+                });
+            }
+        }
+
+        function showPreset(id) {
+            const preset = presets.find(p => p.id === id);
+            if (!preset) return;
+
+            try {
+                const layoutData = JSON.parse(preset.layout_json);
+                socket.emit('showGraphic', {
+                    presetId: id,
+                    layoutData: layoutData
+                });
+
+                activePresetId = id;
+                showToast(`Showing: ${preset.name}`, 'success');
+
+                // Update UI
+                document.querySelectorAll('.preset-card').forEach(card => {
+                    card.classList.remove('active');
+                    if (card.dataset.id === id) card.classList.add('active');
+                });
+
+                document.getElementById('outputStatus').textContent = I18N.t('active');
+                document.getElementById('outputStatus').className = 'text-sm font-medium text-green-400 mt-1';
+            } catch (error) {
+                console.error('Error showing preset:', error);
+                showToast('Failed to show preset', 'error');
+            }
+        }
+
+        function hideCurrentGraphic() {
+            socket.emit('hideGraphic');
+            activePresetId = null;
+            document.getElementById('outputStatus').textContent = I18N.t('ready');
+            document.getElementById('outputStatus').className = 'text-sm font-medium text-white mt-1';
+            showToast(I18N.t('graphicHidden'), 'info');
+        }
+
+        function editPreset(id) {
+            window.open(`/editor?id=${id}`, '_blank');
+        }
+
+        async function duplicatePreset(id) {
+            const preset = presets.find(p => p.id === id);
+            if (!preset) return;
+
+            try {
+                const response = await fetch(`/api/presets/${id}/duplicate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: `${preset.name} (Copy)` })
+                });
+
+                const result = await response.json();
+                if (result.success) {
+                    showToast(I18N.t('presetDuplicated'), 'success');
+                    loadPresets();
+                }
+            } catch (error) {
+                console.error('Error duplicating preset:', error);
+                showToast(I18N.t('failedDuplicate'), 'error');
+            }
+        }
+
+        function confirmDelete(id) {
+            deleteTargetId = id;
+            document.getElementById('deleteModal').classList.remove('hidden');
+        }
+
+        function closeDeleteModal() {
+            deleteTargetId = null;
+            document.getElementById('deleteModal').classList.add('hidden');
+        }
+
+        document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+            if (!deleteTargetId) return;
+
+            try {
+                const response = await fetch(`/api/presets/${deleteTargetId}`, { method: 'DELETE' });
+                const result = await response.json();
+
+                if (result.success) {
+                    showToast(I18N.t('presetDeleted'), 'success');
+                    loadPresets();
+                }
+            } catch (error) {
+                console.error('Error deleting preset:', error);
+                showToast(I18N.t('failedDelete'), 'error');
+            }
+
+            closeDeleteModal();
+        });
+
+        function refreshPresets() {
+            loadPresets();
+            showToast(I18N.t('presetsRefreshed'), 'info');
+        }
+
+        // Socket events
+        socket.on('graphicShown', (data) => {
+            activePresetId = data.presetId;
+            loadPresets();
+        });
+
+        socket.on('graphicHidden', () => {
+            activePresetId = null;
+            loadPresets();
+        });
+
+        socket.on('presetsUpdated', () => {
+            loadPresets();
+        });
+
+        // Search functionality
+        document.getElementById('searchPresets').addEventListener('input', renderPresets);
+
+        // Toast system
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+
+            const colors = {
+                success: 'bg-green-500/10 border-green-500/20 text-green-400',
+                error: 'bg-red-500/10 border-red-500/20 text-red-400',
+                info: 'bg-blue-500/10 border-blue-500/20 text-blue-400',
+                warning: 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+            };
+
+            const icons = {
+                success: 'fa-check-circle',
+                error: 'fa-exclamation-circle',
+                info: 'fa-info-circle',
+                warning: 'fa-exclamation-triangle'
+            };
+
+            toast.className = `flex items-center space-x-3 px-4 py-3 rounded-lg border ${colors[type]} backdrop-blur-sm shadow-lg transform translate-x-full transition-transform duration-300`;
+            toast.innerHTML = `
+                <i class="fas ${icons[type]}"></i>
+                <span class="text-sm font-medium">${message}</span>
+            `;
+
+            container.appendChild(toast);
+
+            setTimeout(() => toast.classList.remove('translate-x-full'), 100);
+            setTimeout(() => {
+                toast.classList.add('translate-x-full');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // Language highlight
+    document.getElementById('lang-' + I18N.currentLang).classList.add('bg-obs-accent', 'text-white');
+    
+    // Initial load
+        loadPresets();
+    </script>
+</body>
+</html>

@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual Editor - Broadcast Graphics</title>
+    <script src="https://unpkg.com/tailwindcss-cdn@3.4.10/tailwindcss.js"></script>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="/assets/i18n.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/konva@9.2.0/konva.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        obs: {
+                            dark: '#0a0a0a',
+                            panel: '#141414',
+                            accent: '#2d5af0',
+                            accentHover: '#1e4ad0',
+                            border: '#222222',
+                            text: '#e0e0e0',
+                            muted: '#666666',
+                            error: '#ef4444'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0a0a0a; color: #e0e0e0; font-family: 'Inter', sans-serif; overflow: hidden; }
+        .editor-panel { background: #141414; border: 1px solid #222; }
+        .tool-btn { transition: all 0.2s; }
+        .tool-btn:hover { background: #2a2a2a; }
+        .tool-btn.active { background: #2d5af0; color: white; }
+        .tool-btn:disabled { opacity: 0.3; cursor: not-allowed; pointer-events: none; }
+        .property-input { background: #1a1a1a; border: 1px solid #333; color: #e0e0e0; }
+        .property-input:focus { border-color: #2d5af0; outline: none; }
+        .property-input:disabled { opacity: 0.5; cursor: not-allowed; }
+        .canvas-container { background: #1a1a1a; background-image: 
+            linear-gradient(45deg, #1f1f1f 25%, transparent 25%),
+            linear-gradient(-45deg, #1f1f1f 25%, transparent 25%),
+            linear-gradient(45deg, transparent 75%, #1f1f1f 75%),
+            linear-gradient(-45deg, transparent 75%, #1f1f1f 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+        .layer-item { transition: all 0.2s; }
+        .layer-item:hover { background: #1a1a1a; }
+        .layer-item.selected { background: rgba(45, 90, 240, 0.1); border-left: 3px solid #2d5af0; }
+        .scrollbar-thin::-webkit-scrollbar { width: 6px; }
+        .scrollbar-thin::-webkit-scrollbar-track { background: #1a1a1a; }
+        .scrollbar-thin::-webkit-scrollbar-thumb { background: #444; border-radius: 3px; }
+        .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: #555; }
+        .color-picker-wrapper { position: relative; }
+        .color-picker-wrapper input[type="color"] { position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+        #initErrorOverlay { display: none; }
+        #initErrorOverlay.visible { display: flex; }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+    <!-- Initialization Error Overlay -->
+    <div id="initErrorOverlay" class="fixed inset-0 z-[9999] bg-black/90 flex items-center justify-center">
+        <div class="bg-obs-panel border border-obs-error rounded-xl p-8 max-w-md text-center">
+            <div class="w-16 h-16 bg-obs-error/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-exclamation-triangle text-obs-error text-2xl"></i>
+            </div>
+            <h2 class="text-xl font-bold text-white mb-2" data-i18n="initFailed">Editor Initialization Failed</h2>
+            <p id="initErrorMessage" class="text-obs-muted mb-6" data-i18n="initFailedDesc">Konva.js could not be loaded. Please check your internet connection and reload the page.</p>
+            <div class="space-y-2 text-left bg-obs-dark rounded-lg p-4 mb-6">
+                <p class="text-xs text-obs-muted font-mono">Debug info:</p>
+                <p id="initErrorDebug" class="text-xs text-obs-error font-mono break-all"></p>
+            </div>
+            <button onclick="location.reload()" class="px-6 py-2 bg-obs-accent hover:bg-obs-accentHover text-white rounded-lg font-medium transition-colors">
+                <i class="fas fa-redo mr-2"></i><span data-i18n="reload">Reload Page</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="h-14 bg-obs-panel border-b border-obs-border flex items-center justify-between px-4 shrink-0">
+        <div class="flex items-center space-x-4">
+            <a href="/control" class="text-obs-muted hover:text-white transition-colors">
+                <i class="fas fa-arrow-left"></i>
+            </a>
+            <div class="flex items-center space-x-1 bg-obs-dark rounded-lg border border-obs-border p-1 mr-2">
+                        <button onclick="I18N.setLang('en')" class="px-2 py-1 text-xs rounded hover:bg-obs-border text-obs-muted hover:text-white transition-colors" id="lang-en">EN</button>
+                        <button onclick="I18N.setLang('es')" class="px-2 py-1 text-xs rounded hover:bg-obs-border text-obs-muted hover:text-white transition-colors" id="lang-es">ES</button>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                <i class="fas fa-pen-nib text-obs-accent"></i>
+                <input type="text" id="presetName" value="Untitled Lower Third" 
+                       class="bg-transparent text-white font-semibold focus:outline-none focus:border-b focus:border-obs-accent w-64">
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-2">
+            <button onclick="previewAnimation()" id="btnPreview" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-sm transition-colors flex items-center space-x-2" disabled>
+                <i class="fas fa-play"></i>
+                <span data-i18n="preview">Preview</span>
+            </button>
+            <button onclick="toggleLivePreview()" id="livePreviewBtn" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-sm transition-colors flex items-center space-x-2" disabled>
+                <i class="fas fa-broadcast-tower"></i>
+                <span data-i18n="livePreview">Live Preview</span>
+            </button>
+            <div class="w-px h-6 bg-obs-border mx-2"></div>
+            <button onclick="exportPreset()" id="btnExport" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-sm transition-colors flex items-center space-x-2" disabled>
+                <i class="fas fa-download"></i>
+                <span data-i18n="export">Export</span>
+            </button>
+            <label id="btnImportLabel" class="px-3 py-1.5 bg-obs-dark hover:bg-obs-border text-obs-muted hover:text-white rounded-lg text-sm transition-colors flex items-center space-x-2 cursor-pointer">
+                <i class="fas fa-upload"></i>
+                <span data-i18n="importFile">Import</span>
+                <input type="file" id="importFile" accept=".json" class="hidden" onchange="importPreset(this)" disabled>
+            </label>
+            <div class="w-px h-6 bg-obs-border mx-2"></div>
+            <button onclick="savePreset()" id="btnSave" class="px-4 py-1.5 bg-obs-accent hover:bg-obs-accentHover text-white rounded-lg text-sm font-medium transition-colors flex items-center space-x-2" disabled>
+                <i class="fas fa-save"></i>
+                <span data-i18n="save">Save</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Editor Area -->
+    <div class="flex-1 flex overflow-hidden">
+        <!-- Left Toolbar -->
+        <div class="w-14 bg-obs-panel border-r border-obs-border flex flex-col items-center py-4 space-y-2 shrink-0">
+            <div class="text-xs text-obs-muted mb-2 font-medium" data-i18n="tools">Tools</div>
+            <button onclick="setTool('select')" class="tool-btn active w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="select" disabled title="Select (V)">
+                <i class="fas fa-mouse-pointer"></i>
+            </button>
+            <button onclick="setTool('rectangle')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="rectangle" disabled title="Rectangle (R)">
+                <i class="fas fa-square"></i>
+            </button>
+            <button onclick="setTool('circle')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="circle" disabled title="Circle (C)">
+                <i class="fas fa-circle"></i>
+            </button>
+            <button onclick="setTool('text')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="text" disabled title="Text (T)">
+                <i class="fas fa-font"></i>
+            </button>
+            <button onclick="setTool('image')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="image" disabled title="Image (I)">
+                <i class="fas fa-image"></i>
+            </button>
+            <button onclick="setTool('line')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" data-tool="line" disabled title="Line (L)">
+                <i class="fas fa-minus"></i>
+            </button>
+            <div class="h-px w-8 bg-obs-border my-2"></div>
+            <button onclick="addWidget('clock')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" title="Clock" disabled>
+                <i class="fas fa-clock"></i>
+            </button>
+            <button onclick="addWidget('date')" class="tool-btn w-10 h-10 rounded-lg flex items-center justify-center text-obs-muted" title="Date" disabled>
+                <i class="fas fa-calendar"></i>
+            </button>
+        </div>
+
+        <!-- Canvas Area -->
+        <div class="flex-1 flex flex-col">
+            <div class="flex-1 canvas-container flex items-center justify-center p-8 overflow-auto">
+                <div id="canvasWrapper" class="relative shadow-2xl">
+                    <div id="canvasContainer" style="width: 960px; height: 540px;"></div>
+                    <div class="absolute -bottom-6 left-0 right-0 text-center text-xs text-obs-muted">
+                        1920 x 1080 (50% scale for editing)
+                    </div>
+                </div>
+            </div>
+
+            <!-- Timeline -->
+            <div class="h-48 bg-obs-panel border-t border-obs-border shrink-0 flex flex-col">
+                <div class="h-8 border-b border-obs-border flex items-center px-4 justify-between">
+                    <span class="text-xs font-medium text-obs-muted" data-i18n="animationTimeline">Animation Timeline</span>
+                    <div class="flex items-center space-x-2">
+                        <button onclick="addAnimationBlock('entrance')" id="btnAddEntrance" class="text-xs px-2 py-1 bg-green-500/10 text-green-400 rounded hover:bg-green-500/20 transition-colors" disabled>
+                            <i class="fas fa-plus mr-1"></i>Entrance
+                        </button>
+                        <button onclick="addAnimationBlock('exit')" id="btnAddExit" class="text-xs px-2 py-1 bg-red-500/10 text-red-400 rounded hover:bg-red-500/20 transition-colors" disabled>
+                            <i class="fas fa-plus mr-1"></i>Exit
+                        </button>
+                    </div>
+                </div>
+                <div class="flex-1 p-4 overflow-x-auto scrollbar-thin">
+                    <div id="timelineTracks" class="space-y-2 min-w-full">
+                        <!-- Timeline tracks will be generated here -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Sidebar -->
+        <div class="w-80 bg-obs-panel border-l border-obs-border flex flex-col shrink-0">
+            <!-- Properties Panel -->
+            <div class="flex-1 overflow-y-auto scrollbar-thin">
+                <div class="p-4 border-b border-obs-border">
+                    <h3 class="text-xs font-semibold text-obs-muted uppercase tracking-wider mb-3" data-i18n="properties">Properties</h3>
+
+                    <div id="propertiesDisabled" class="text-center py-8 text-obs-muted text-sm">
+                        <i class="fas fa-mouse-pointer mb-2 block text-2xl"></i>
+                        Select an object to edit properties
+                    </div>
+
+                    <div id="propertiesContent" class="hidden">
+                        <!-- Position -->
+                        <div class="space-y-3 mb-4">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs text-obs-muted" data-i18n="position">Position</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1">X</label>
+                                    <input type="number" id="propX" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('x', this.value)">
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1">Y</label>
+                                    <input type="number" id="propY" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('y', this.value)">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Size -->
+                        <div class="space-y-3 mb-4">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs text-obs-muted" data-i18n="size">Size</span>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1">Width</label>
+                                    <input type="number" id="propWidth" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('width', this.value)">
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1">Height</label>
+                                    <input type="number" id="propHeight" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('height', this.value)">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Rotation -->
+                        <div class="space-y-2 mb-4">
+                            <label class="text-xs text-obs-muted" data-i18n="rotation">Rotation</label>
+                            <div class="flex items-center space-x-2">
+                                <input type="range" id="propRotation" min="0" max="360" class="flex-1" oninput="updateObjectProperty('rotation', this.value)">
+                                <input type="number" id="propRotationVal" class="property-input w-14 px-2 py-1 rounded text-sm text-center" onchange="updateObjectProperty('rotation', this.value)">
+                            </div>
+                        </div>
+
+                        <!-- Appearance -->
+                        <div class="space-y-3 mb-4">
+                            <span class="text-xs text-obs-muted" data-i18n="appearance">Appearance</span>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="fill">Fill</label>
+                                    <div class="color-picker-wrapper">
+                                        <div id="colorPreview" class="w-full h-8 rounded border border-obs-border cursor-pointer" style="background: #2d5af0;"></div>
+                                        <input type="color" id="propFill" onchange="updateObjectProperty('fill', this.value)">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="opacity">Opacity</label>
+                                    <input type="range" id="propOpacity" min="0" max="100" class="w-full mt-2" oninput="updateObjectProperty('opacity', this.value / 100)">
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="border">Border</label>
+                                    <div class="color-picker-wrapper">
+                                        <div id="strokePreview" class="w-full h-8 rounded border border-obs-border cursor-pointer" style="background: transparent;"></div>
+                                        <input type="color" id="propStroke" onchange="updateObjectProperty('stroke', this.value)">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="borderWidth">Border Width</label>
+                                    <input type="number" id="propStrokeWidth" min="0" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('strokeWidth', this.value)">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Text Properties -->
+                        <div id="textProperties" class="space-y-3 mb-4 hidden">
+                            <span class="text-xs text-obs-muted" data-i18n="text">Text</span>
+                            <div>
+                                <label class="text-xs text-obs-muted block mb-1" data-i18n="textContent">Content</label>
+                                <textarea id="propText" rows="2" class="property-input w-full px-2 py-1 rounded text-sm resize-none" onchange="updateObjectProperty('text', this.value)"></textarea>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="font">Font</label>
+                                    <select id="propFontFamily" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('fontFamily', this.value)">
+                                        <option value="Inter">Inter</option>
+                                        <option value="Arial">Arial</option>
+                                        <option value="Helvetica">Helvetica</option>
+                                        <option value="Georgia">Georgia</option>
+                                        <option value="Times New Roman">Times New Roman</option>
+                                        <option value="Courier New">Courier New</option>
+                                        <option value="Verdana">Verdana</option>
+                                        <option value="Impact">Impact</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="fontSize">Size</label>
+                                    <input type="number" id="propFontSize" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('fontSize', this.value)">
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="weight">Weight</label>
+                                    <select id="propFontWeight" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('fontWeight', this.value)">
+                                        <option value="normal">Normal</option>
+                                        <option value="bold">Bold</option>
+                                        <option value="300">Light</option>
+                                        <option value="500">Medium</option>
+                                        <option value="700">Bold</option>
+                                        <option value="900">Black</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="align">Align</label>
+                                    <div class="flex bg-obs-dark rounded-lg p-1">
+                                        <button onclick="updateObjectProperty('align', 'left')" class="flex-1 py-1 text-xs rounded hover:bg-obs-border text-obs-muted"><i class="fas fa-align-left"></i></button>
+                                        <button onclick="updateObjectProperty('align', 'center')" class="flex-1 py-1 text-xs rounded hover:bg-obs-border text-obs-muted"><i class="fas fa-align-center"></i></button>
+                                        <button onclick="updateObjectProperty('align', 'right')" class="flex-1 py-1 text-xs rounded hover:bg-obs-border text-obs-muted"><i class="fas fa-align-right"></i></button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="letterSpacing">Letter Spacing</label>
+                                    <input type="number" id="propLetterSpacing" step="0.1" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('letterSpacing', this.value)">
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="lineHeight">Line Height</label>
+                                    <input type="number" id="propLineHeight" step="0.1" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('lineHeight', this.value)">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Animation Properties -->
+                        <div class="space-y-3 mb-4">
+                            <span class="text-xs text-obs-muted" data-i18n="animation">Animation</span>
+                            <div>
+                                <label class="text-xs text-obs-muted block mb-1" data-i18n="entrance">Entrance</label>
+                                <select id="propEntrance" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('entrance', this.value)">
+                                    <option value="none">None</option>
+                                    <option value="fadeIn">Fade In</option>
+                                    <option value="slideLeft">Slide Left</option>
+                                    <option value="slideRight">Slide Right</option>
+                                    <option value="slideUp">Slide Up</option>
+                                    <option value="slideDown">Slide Down</option>
+                                    <option value="scaleIn">Scale In</option>
+                                    <option value="zoomIn">Zoom In</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs text-obs-muted block mb-1" data-i18n="exit">Exit</label>
+                                <select id="propExit" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('exit', this.value)">
+                                    <option value="none">None</option>
+                                    <option value="fadeOut">Fade Out</option>
+                                    <option value="slideLeft">Slide Left</option>
+                                    <option value="slideRight">Slide Right</option>
+                                    <option value="slideUp">Slide Up</option>
+                                    <option value="slideDown">Slide Down</option>
+                                    <option value="scaleOut">Scale Out</option>
+                                    <option value="zoomOut">Zoom Out</option>
+                                </select>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="duration">Duration (ms)</label>
+                                    <input type="number" id="propDuration" value="1000" min="100" step="100" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('duration', this.value)">
+                                </div>
+                                <div>
+                                    <label class="text-xs text-obs-muted block mb-1" data-i18n="delay">Delay (ms)</label>
+                                    <input type="number" id="propDelay" value="0" min="0" step="100" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('delay', this.value)">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs text-obs-muted block mb-1" data-i18n="easing">Easing</label>
+                                <select id="propEasing" class="property-input w-full px-2 py-1 rounded text-sm" onchange="updateObjectProperty('easing', this.value)">
+                                    <option value="power2.inOut">Power2 InOut</option>
+                                    <option value="power1.out">Power1 Out</option>
+                                    <option value="power3.inOut">Power3 InOut</option>
+                                    <option value="back.out">Back Out</option>
+                                    <option value="elastic.out">Elastic Out</option>
+                                    <option value="bounce.out">Bounce Out</option>
+                                    <option value="linear">Linear</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Layers Panel -->
+            <div class="h-1/2 border-t border-obs-border flex flex-col">
+                <div class="h-8 border-b border-obs-border flex items-center px-4 justify-between">
+                    <span class="text-xs font-semibold text-obs-muted uppercase tracking-wider" data-i18n="layers">Layers</span>
+                    <div class="flex items-center space-x-1">
+                        <button onclick="moveLayerUp()" id="btnLayerUp" class="p-1 text-obs-muted hover:text-white transition-colors" disabled><i class="fas fa-arrow-up text-xs"></i></button>
+                        <button onclick="moveLayerDown()" id="btnLayerDown" class="p-1 text-obs-muted hover:text-white transition-colors" disabled><i class="fas fa-arrow-down text-xs"></i></button>
+                        <button onclick="groupLayers()" id="btnGroup" class="p-1 text-obs-muted hover:text-white transition-colors" disabled><i class="fas fa-object-group text-xs"></i></button>
+                        <button onclick="lockLayer()" id="btnLock" class="p-1 text-obs-muted hover:text-white transition-colors" disabled><i class="fas fa-lock text-xs"></i></button>
+                        <button onclick="deleteLayer()" id="btnDelete" class="p-1 text-obs-muted hover:text-red-400 transition-colors" disabled><i class="fas fa-trash text-xs"></i></button>
+                    </div>
+                </div>
+                <div id="layersList" class="flex-1 overflow-y-auto scrollbar-thin p-2 space-y-1">
+                    <div class="text-center py-8 text-obs-muted text-sm">
+                        <i class="fas fa-layer-group mb-2 block text-2xl"></i>
+                        <span data-i18n="noLayers">No layers yet</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        // ==========================================
+        // INITIALIZATION VALIDATION
+        // ==========================================
+
+        console.log('[Editor] Starting initialization...');
+
+        // 1. Verify Konva is loaded
+        if (typeof window.Konva === 'undefined' || !window.Konva) {
+            console.error('[Editor] CRITICAL: Konva is not defined. Check CDN loading.');
+            showInitError('Konva.js failed to load from CDN. The visual editor requires Konva to function.', 'window.Konva = undefined');
+            throw new Error('Konva not loaded');
+        }
+        console.log('[Editor] Konva loaded successfully:', window.Konva.version || 'unknown version');
+
+        const socket = io();
+        let stage = null;
+        let layer = null;
+        let transformer = null;
+        let selectedObject = null;
+        let currentTool = 'select';
+        let objects = [];
+        let objectCounter = 0;
+        let livePreview = false;
+        let currentPresetId = null;
+        let editorInitialized = false;
+
+        // ==========================================
+        // STAGE INITIALIZATION
+        // ==========================================
+
+        function initStage() {
+            console.log('[Editor] Initializing Konva Stage...');
+
+            try {
+                // Double-check Konva exists before use
+                if (!window.Konva || typeof window.Konva.Stage !== 'function') {
+                    throw new Error('Konva.Stage is not available. Library may be corrupted or partially loaded.');
+                }
+
+                stage = new Konva.Stage({
+                    container: 'canvasContainer',
+                    width: 960,
+                    height: 540,
+                    scaleX: 0.5,
+                    scaleY: 0.5
+                });
+                console.log('[Editor] Stage created:', stage.width(), 'x', stage.height());
+
+                if (!window.Konva.Layer || typeof window.Konva.Layer !== 'function') {
+                    throw new Error('Konva.Layer is not available.');
+                }
+
+                layer = new Konva.Layer();
+                stage.add(layer);
+                console.log('[Editor] Layer created and added to stage');
+
+                if (!window.Konva.Transformer || typeof window.Konva.Transformer !== 'function') {
+                    throw new Error('Konva.Transformer is not available.');
+                }
+
+                transformer = new Konva.Transformer({
+                    keepRatio: true,
+                    enabledAnchors: ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'middle-left', 'middle-right', 'top-center', 'bottom-center'],
+                    borderStroke: '#2d5af0',
+                    anchorStroke: '#2d5af0',
+                    anchorFill: '#2d5af0',
+                    anchorSize: 8,
+                    borderStrokeWidth: 1
+                });
+                layer.add(transformer);
+                console.log('[Editor] Transformer created and added to layer');
+
+                // Validate all core components exist
+                if (!stage || !layer || !transformer) {
+                    throw new Error('Stage initialization incomplete. stage=' + !!stage + ', layer=' + !!layer + ', transformer=' + !!transformer);
+                }
+
+                console.log('[Editor] Stage initialization complete. All components validated.');
+
+                // Setup event handlers
+                setupEventHandlers();
+
+                // Enable UI
+                enableEditorUI();
+                editorInitialized = true;
+
+            } catch (error) {
+                console.error('[Editor] Stage initialization failed:', error);
+                showInitError('Failed to initialize canvas editor: ' + error.message, error.stack);
+                throw error;
+            }
+        }
+
+        function setupEventHandlers() {
+            console.log('[Editor] Setting up event handlers...');
+
+            // Selection handling
+            stage.on('click tap', function(e) {
+                if (!editorInitialized || currentTool !== 'select') return;
+
+                if (e.target === stage) {
+                    deselectObject();
+                    return;
+                }
+
+                if (e.target.getParent() !== transformer) {
+                    selectObject(e.target);
+                }
+            });
+
+            // Drag end - update properties
+            stage.on('dragend', function(e) {
+                if (!editorInitialized) return;
+                if (e.target !== stage && e.target !== transformer) {
+                    updatePropertiesPanel(e.target);
+                    if (livePreview) sendLivePreview();
+                }
+            });
+
+            // Transform end - update properties
+            transformer.on('transformend', function() {
+                if (!editorInitialized || !selectedObject) return;
+                updatePropertiesPanel(selectedObject);
+                if (livePreview) sendLivePreview();
+            });
+
+            // Canvas click for creating objects
+            stage.on('mousedown', function(e) {
+                if (!editorInitialized || currentTool === 'select' || e.target !== stage) return;
+
+                const pos = stage.getPointerPosition();
+                if (!pos) return;
+
+                const scaledPos = {
+                    x: (pos.x - stage.x()) / stage.scaleX(),
+                    y: (pos.y - stage.y()) / stage.scaleY()
+                };
+
+                createObject(currentTool, scaledPos);
+            });
+
+            console.log('[Editor] Event handlers configured');
+        }
+
+        function enableEditorUI() {
+            console.log('[Editor] Enabling editor UI controls...');
+
+            // Enable all tool buttons
+            document.querySelectorAll('.tool-btn').forEach(btn => btn.disabled = false);
+
+            // Enable action buttons
+            document.getElementById('btnPreview').disabled = false;
+            document.getElementById('livePreviewBtn').disabled = false;
+            document.getElementById('btnExport').disabled = false;
+            document.getElementById('importFile').disabled = false;
+            document.getElementById('btnSave').disabled = false;
+            document.getElementById('btnAddEntrance').disabled = false;
+            document.getElementById('btnAddExit').disabled = false;
+            document.getElementById('btnLayerUp').disabled = false;
+            document.getElementById('btnLayerDown').disabled = false;
+            document.getElementById('btnGroup').disabled = false;
+            document.getElementById('btnLock').disabled = false;
+            document.getElementById('btnDelete').disabled = false;
+
+            console.log('[Editor] UI controls enabled');
+        }
+
+        function showInitError(message, debug) {
+            const overlay = document.getElementById('initErrorOverlay');
+            document.getElementById('initErrorMessage').textContent = message;
+            document.getElementById('initErrorDebug').textContent = debug || 'No debug info available';
+            overlay.classList.add('visible');
+        }
+
+        // ==========================================
+        // OBJECT CREATION (with validation)
+        // ==========================================
+
+        function createObject(type, pos) {
+            if (!editorInitialized || !layer || !window.Konva) {
+                console.error('[Editor] Cannot create object: editor not initialized');
+                showToast(I18N.t('editorNotReady'), 'error');
+                return;
+            }
+
+            objectCounter++;
+            let obj;
+
+            const commonProps = {
+                x: pos.x,
+                y: pos.y,
+                draggable: true,
+                name: type + '_' + objectCounter,
+                id: 'obj_' + Date.now() + '_' + objectCounter
+            };
+
+            try {
+                switch(type) {
+                    case 'rectangle':
+                        if (!window.Konva.Rect) throw new Error('Konva.Rect not available');
+                        obj = new Konva.Rect({
+                            ...commonProps,
+                            width: 200,
+                            height: 100,
+                            fill: '#2d5af0',
+                            stroke: 'transparent',
+                            strokeWidth: 0,
+                            cornerRadius: 0
+                        });
+                        break;
+
+                    case 'circle':
+                        if (!window.Konva.Circle) throw new Error('Konva.Circle not available');
+                        obj = new Konva.Circle({
+                            ...commonProps,
+                            radius: 50,
+                            fill: '#2d5af0',
+                            stroke: 'transparent',
+                            strokeWidth: 0
+                        });
+                        break;
+
+                    case 'text':
+                        if (!window.Konva.Text) throw new Error('Konva.Text not available');
+                        obj = new Konva.Text({
+                            ...commonProps,
+                            text: 'Double click to edit',
+                            fontSize: 24,
+                            fontFamily: 'Inter',
+                            fill: '#ffffff',
+                            fontWeight: 'normal',
+                            align: 'left',
+                            letterSpacing: 0,
+                            lineHeight: 1.2
+                        });
+                        break;
+
+                    case 'line':
+                        if (!window.Konva.Line) throw new Error('Konva.Line not available');
+                        obj = new Konva.Line({
+                            ...commonProps,
+                            points: [0, 0, 200, 0],
+                            stroke: '#2d5af0',
+                            strokeWidth: 4,
+                            lineCap: 'round'
+                        });
+                        break;
+
+                    case 'image':
+                        // Placeholder rect for image
+                        if (!window.Konva.Rect) throw new Error('Konva.Rect not available');
+                        obj = new Konva.Rect({
+                            ...commonProps,
+                            width: 150,
+                            height: 150,
+                            fill: '#333',
+                            stroke: '#555',
+                            strokeWidth: 2,
+                            dash: [5, 5]
+                        });
+                        break;
+
+                    default:
+                        console.warn('[Editor] Unknown tool type:', type);
+                        return;
+                }
+
+                if (!obj) {
+                    throw new Error('Object creation returned null for type: ' + type);
+                }
+
+                // Add default animation properties
+                obj.setAttr('entrance', 'fadeIn');
+                obj.setAttr('exit', 'fadeOut');
+                obj.setAttr('duration', 1000);
+                obj.setAttr('delay', 0);
+                obj.setAttr('easing', 'power2.inOut');
+
+                layer.add(obj);
+                layer.draw();
+                objects.push(obj);
+
+                selectObject(obj);
+                updateLayersList();
+
+                if (livePreview) sendLivePreview();
+
+                console.log('[Editor] Object created:', type, obj.id());
+
+            } catch (error) {
+                console.error('[Editor] Object creation failed:', error);
+                showToast(I18N.t('failedCreate') + ': ' + error.message, 'error');
+            }
+        }
+        
+        // ==========================================
+        // SELECTION & PROPERTIES
+        // ==========================================
+
+        function selectObject(obj) {
+            if (!editorInitialized || !transformer) return;
+
+            selectedObject = obj;
+            transformer.nodes([obj]);
+            layer.draw();
+            updatePropertiesPanel(obj);
+            updateLayersList();
+
+            // Show properties content
+            document.getElementById('propertiesDisabled').classList.add('hidden');
+            document.getElementById('propertiesContent').classList.remove('hidden');
+        }
+
+        function deselectObject() {
+            if (!editorInitialized || !transformer) return;
+
+            selectedObject = null;
+            transformer.nodes([]);
+            layer.draw();
+            clearPropertiesPanel();
+            updateLayersList();
+
+            // Hide properties content
+            document.getElementById('propertiesDisabled').classList.remove('hidden');
+            document.getElementById('propertiesContent').classList.add('hidden');
+        }
+
+        function safeGet(obj, method, defaultValue) {
+            try {
+                if (typeof obj[method] === 'function') {
+                    const result = obj[method]();
+                    return result !== undefined && result !== null ? result : defaultValue;
+                }
+            } catch (e) {
+                console.warn('[Editor] safeGet failed for ' + method + ':', e);
+            }
+            return defaultValue;
+        }
+
+        function updatePropertiesPanel(obj) {
+            if (!obj) return;
+
+            document.getElementById('propX').value = Math.round(obj.x());
+            document.getElementById('propY').value = Math.round(obj.y());
+            document.getElementById('propRotation').value = Math.round(obj.rotation() || 0);
+            document.getElementById('propRotationVal').value = Math.round(obj.rotation() || 0);
+            document.getElementById('propOpacity').value = Math.round((obj.opacity() || 1) * 100);
+
+            if (obj.width) document.getElementById('propWidth').value = Math.round(obj.width() * (obj.scaleX() || 1));
+            if (obj.height) document.getElementById('propHeight').value = Math.round(obj.height() * (obj.scaleY() || 1));
+            if (obj.radius) document.getElementById('propWidth').value = Math.round(obj.radius() * 2);
+
+            // Fill color - safe getter
+            const fill = safeGet(obj, 'fill', '#2d5af0');
+            const fillValue = fill === 'transparent' ? '#000000' : fill;
+            document.getElementById('propFill').value = fillValue;
+            document.getElementById('colorPreview').style.background = fill;
+
+            // Stroke - safe getter
+            const stroke = safeGet(obj, 'stroke', 'transparent');
+            const strokeValue = stroke === 'transparent' ? '#000000' : stroke;
+            document.getElementById('propStroke').value = strokeValue;
+            document.getElementById('strokePreview').style.background = stroke === 'transparent' ? 'transparent' : stroke;
+
+            const strokeWidth = safeGet(obj, 'strokeWidth', 0);
+            document.getElementById('propStrokeWidth').value = strokeWidth;
+
+            // Text properties
+            if (obj.getClassName() === 'Text') {
+                document.getElementById('textProperties').classList.remove('hidden');
+                document.getElementById('propText').value = safeGet(obj, 'text', '');
+                document.getElementById('propFontFamily').value = safeGet(obj, 'fontFamily', 'Inter');
+                document.getElementById('propFontSize').value = safeGet(obj, 'fontSize', 24);
+                // Konva uses fontStyle, not fontWeight
+                document.getElementById('propFontWeight').value = safeGet(obj, 'fontStyle', 'normal');
+                document.getElementById('propLetterSpacing').value = safeGet(obj, 'letterSpacing', 0);
+                document.getElementById('propLineHeight').value = safeGet(obj, 'lineHeight', 1.2);
+            } else {
+                document.getElementById('textProperties').classList.add('hidden');
+            }
+
+            // Animation properties
+            document.getElementById('propEntrance').value = obj.getAttr('entrance') || 'none';
+            document.getElementById('propExit').value = obj.getAttr('exit') || 'none';
+            document.getElementById('propDuration').value = obj.getAttr('duration') || 1000;
+            document.getElementById('propDelay').value = obj.getAttr('delay') || 0;
+            document.getElementById('propEasing').value = obj.getAttr('easing') || 'power2.inOut';
+        }
+
+        function clearPropertiesPanel() {
+            const inputs = document.querySelectorAll('.property-input');
+            inputs.forEach(input => input.value = '');
+            document.getElementById('textProperties').classList.add('hidden');
+        }
+
+        function updateObjectProperty(prop, value) {
+            if (!editorInitialized || !selectedObject) return;
+
+            switch(prop) {
+                case 'x': selectedObject.x(parseFloat(value)); break;
+                case 'y': selectedObject.y(parseFloat(value)); break;
+                case 'width': 
+                    if (selectedObject.getClassName() === 'Circle') {
+                        selectedObject.radius(parseFloat(value) / 2);
+                    } else {
+                        selectedObject.width(parseFloat(value)); 
+                        selectedObject.scaleX(1);
+                    }
+                    break;
+                case 'height': 
+                    selectedObject.height(parseFloat(value)); 
+                    selectedObject.scaleY(1);
+                    break;
+                case 'rotation': 
+                    selectedObject.rotation(parseFloat(value)); 
+                    document.getElementById('propRotation').value = value;
+                    document.getElementById('propRotationVal').value = value;
+                    break;
+                case 'fill': 
+                    selectedObject.fill(value); 
+                    document.getElementById('colorPreview').style.background = value;
+                    break;
+                case 'opacity': selectedObject.opacity(parseFloat(value)); break;
+                case 'stroke': 
+                    selectedObject.stroke(value); 
+                    document.getElementById('strokePreview').style.background = value;
+                    break;
+                case 'strokeWidth': selectedObject.strokeWidth(parseFloat(value)); break;
+                case 'text': selectedObject.text(value); break;
+                case 'fontFamily': selectedObject.fontFamily(value); break;
+                case 'fontSize': selectedObject.fontSize(parseFloat(value)); break;
+                case 'fontWeight': selectedObject.fontStyle(value); break;
+                case 'align': selectedObject.align(value); break;
+                case 'letterSpacing': selectedObject.letterSpacing(parseFloat(value)); break;
+                case 'lineHeight': selectedObject.lineHeight(parseFloat(value)); break;
+                case 'entrance': selectedObject.setAttr('entrance', value); break;
+                case 'exit': selectedObject.setAttr('exit', value); break;
+                case 'duration': selectedObject.setAttr('duration', parseInt(value)); break;
+                case 'delay': selectedObject.setAttr('delay', parseInt(value)); break;
+                case 'easing': selectedObject.setAttr('easing', value); break;
+            }
+
+            layer.draw();
+            if (livePreview) sendLivePreview();
+        }
+
+        // ==========================================
+        // LAYERS PANEL
+        // ==========================================
+
+        function updateLayersList() {
+            if (!layer) return;
+
+            const list = document.getElementById('layersList');
+            const layerItems = layer.getChildren().filter(child => child !== transformer);
+
+            if (layerItems.length === 0) {
+                list.innerHTML = '<div class="text-center py-8 text-obs-muted text-sm"><i class="fas fa-layer-group mb-2 block text-2xl"></i>No layers yet</div>';
+                return;
+            }
+
+            list.innerHTML = layerItems.slice().reverse().map((obj, index) => {
+                const isSelected = selectedObject === obj;
+                const type = obj.getClassName().toLowerCase();
+                const name = obj.name() || (type + '_' + index);
+
+                const icons = {
+                    rect: 'fa-square',
+                    circle: 'fa-circle',
+                    text: 'fa-font',
+                    line: 'fa-minus',
+                    image: 'fa-image'
+                };
+
+                const iconClass = icons[type] || 'fa-object-group';
+                const eyeIcon = obj.visible() ? 'fa-eye' : 'fa-eye-slash';
+                const selectedClass = isSelected ? 'selected bg-obs-accent/10' : '';
+                const objId = obj.id();
+
+                return `<div class="layer-item flex items-center space-x-2 px-3 py-2 rounded cursor-pointer ${selectedClass}" data-id="${objId}">` +
+                    `<i class="fas ${iconClass} text-xs text-obs-muted"></i>` +
+                    `<span class="text-sm text-obs-text truncate flex-1">${name}</span>` +
+                    `<button class="p-1 text-obs-muted hover:text-white visibility-btn" data-id="${objId}">` +
+                    `<i class="fas ${eyeIcon} text-xs"></i>` +
+                    `</button></div>`;
+            }).join('');
+
+            // Add event delegation for layer items
+            list.querySelectorAll('.layer-item').forEach(item => {
+                item.addEventListener('click', function(e) {
+                    if (e.target.closest('.visibility-btn')) return;
+                    const id = this.dataset.id;
+                    selectLayerObject(id);
+                });
+            });
+
+            list.querySelectorAll('.visibility-btn').forEach(btn => {
+                btn.addEventListener('click', function(e) {
+                    e.stopPropagation();
+                    const id = this.dataset.id;
+                    toggleLayerVisibilityById(id);
+                });
+            });
+        }
+
+        function toggleLayerVisibilityById(id) {
+            if (!layer) return;
+            const obj = layer.findOne(node => node.id() === id);
+            if (obj) {
+                obj.visible(!obj.visible());
+                layer.draw();
+                updateLayersList();
+                if (livePreview) sendLivePreview();
+            }
+        }
+
+        function selectLayerObject(id) {
+            if (!layer) return;
+            const obj = layer.findOne(node => node.id() === id);
+            if (obj) selectObject(obj);
+        }
+
+
+
+        // ==========================================
+        // TOOLS & ACTIONS
+        // ==========================================
+
+        function setTool(tool) {
+            if (!editorInitialized) return;
+
+            currentTool = tool;
+            document.querySelectorAll('.tool-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.tool === tool);
+            });
+
+            if (tool === 'select') {
+                stage.draggable(false);
+            } else {
+                deselectObject();
+            }
+        }
+
+        function addWidget(type) {
+            if (!editorInitialized) return;
+
+            const pos = { x: 480, y: 270 };
+
+            if (type === 'clock') {
+                if (!window.Konva || !window.Konva.Text) {
+                    showToast(I18N.t('editorNotReady'), 'error');
+                    return;
+                }
+
+                const text = new Konva.Text({
+                    x: pos.x,
+                    y: pos.y,
+                    text: new Date().toLocaleTimeString(),
+                    fontSize: 32,
+                    fontFamily: 'Inter',
+                    fill: '#ffffff',
+                    draggable: true,
+                    name: 'clock_widget',
+                    id: 'obj_' + Date.now() + '_clock'
+                });
+
+                text.setAttr('widgetType', 'clock');
+                text.setAttr('entrance', 'fadeIn');
+                text.setAttr('exit', 'fadeOut');
+                text.setAttr('duration', 1000);
+
+                layer.add(text);
+                objects.push(text);
+                selectObject(text);
+                updateLayersList();
+
+                // Update clock every second
+                const interval = setInterval(() => {
+                    if (text.getStage()) {
+                        text.text(new Date().toLocaleTimeString());
+                        layer.draw();
+                    } else {
+                        clearInterval(interval);
+                    }
+                }, 1000);
+                text._clockInterval = interval;
+
+            } else if (type === 'date') {
+                if (!window.Konva || !window.Konva.Text) {
+                    showToast(I18N.t('editorNotReady'), 'error');
+                    return;
+                }
+
+                const text = new Konva.Text({
+                    x: pos.x,
+                    y: pos.y,
+                    text: new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
+                    fontSize: 18,
+                    fontFamily: 'Inter',
+                    fill: '#ffffff',
+                    draggable: true,
+                    name: 'date_widget',
+                    id: 'obj_' + Date.now() + '_date'
+                });
+
+                text.setAttr('widgetType', 'date');
+                text.setAttr('entrance', 'fadeIn');
+                text.setAttr('exit', 'fadeOut');
+                text.setAttr('duration', 1000);
+
+                layer.add(text);
+                objects.push(text);
+                selectObject(text);
+                updateLayersList();
+            }
+
+            if (livePreview) sendLivePreview();
+        }
+
+        function moveLayerUp() {
+            if (!editorInitialized || !selectedObject) return;
+            selectedObject.moveUp();
+            layer.draw();
+            updateLayersList();
+        }
+
+        function moveLayerDown() {
+            if (!editorInitialized || !selectedObject) return;
+            selectedObject.moveDown();
+            layer.draw();
+            updateLayersList();
+        }
+
+        function deleteLayer() {
+            if (!editorInitialized || !selectedObject) return;
+
+            // Clean up intervals if widget
+            if (selectedObject._clockInterval) {
+                clearInterval(selectedObject._clockInterval);
+            }
+
+            selectedObject.destroy();
+            deselectObject();
+            layer.draw();
+            updateLayersList();
+
+            if (livePreview) sendLivePreview();
+        }
+
+        function groupLayers() {
+            showToast(I18N.t('groupingSoon'), 'info');
+        }
+
+        function lockLayer() {
+            if (!editorInitialized || !selectedObject) return;
+            selectedObject.draggable(!selectedObject.draggable());
+            showToast(selectedObject.draggable() ? 'Layer unlocked' : 'Layer locked', 'info');
+        }
+        
+        // ==========================================
+        // ANIMATION & PREVIEW
+        // ==========================================
+
+        function previewAnimation() {
+            if (!editorInitialized || !selectedObject) {
+                showToast(I18N.t('selectToPreview'), 'warning');
+                return;
+            }
+
+            const entrance = selectedObject.getAttr('entrance');
+            const duration = selectedObject.getAttr('duration') || 1000;
+            const easing = selectedObject.getAttr('easing') || 'power2.inOut';
+
+            if (entrance === 'none') {
+                showToast(I18N.t('noAnimation'), 'info');
+                return;
+            }
+
+            // Reset position
+            gsap.killTweensOf(selectedObject);
+
+            const originalOpacity = selectedObject.opacity();
+            const originalX = selectedObject.x();
+            const originalY = selectedObject.y();
+            const originalScale = selectedObject.scaleX();
+
+            switch(entrance) {
+                case 'fadeIn':
+                    selectedObject.opacity(0);
+                    gsap.to(selectedObject, { opacity: originalOpacity, duration: duration / 1000, ease: easing });
+                    break;
+                case 'slideLeft':
+                    selectedObject.x(originalX - 200);
+                    gsap.to(selectedObject, { x: originalX, duration: duration / 1000, ease: easing });
+                    break;
+                case 'slideRight':
+                    selectedObject.x(originalX + 200);
+                    gsap.to(selectedObject, { x: originalX, duration: duration / 1000, ease: easing });
+                    break;
+                case 'slideUp':
+                    selectedObject.y(originalY + 100);
+                    gsap.to(selectedObject, { y: originalY, duration: duration / 1000, ease: easing });
+                    break;
+                case 'slideDown':
+                    selectedObject.y(originalY - 100);
+                    gsap.to(selectedObject, { y: originalY, duration: duration / 1000, ease: easing });
+                    break;
+                case 'scaleIn':
+                    selectedObject.scale({ x: 0, y: 0 });
+                    gsap.to(selectedObject, { scaleX: originalScale, scaleY: originalScale, duration: duration / 1000, ease: easing });
+                    break;
+                case 'zoomIn':
+                    selectedObject.scale({ x: 0.5, y: 0.5 });
+                    gsap.to(selectedObject, { scaleX: originalScale, scaleY: originalScale, duration: duration / 1000, ease: easing });
+                    break;
+            }
+
+            layer.draw();
+        }
+
+        function toggleLivePreview() {
+            if (!editorInitialized) return;
+
+            livePreview = !livePreview;
+            const btn = document.getElementById('livePreviewBtn');
+
+            if (livePreview) {
+                btn.classList.add('bg-obs-accent', 'text-white');
+                btn.classList.remove('bg-obs-dark', 'text-obs-muted');
+                showToast(I18N.t('livePreviewOn'), 'success');
+                sendLivePreview();
+            } else {
+                btn.classList.remove('bg-obs-accent', 'text-white');
+                btn.classList.add('bg-obs-dark', 'text-obs-muted');
+                showToast(I18N.t('livePreviewOff'), 'info');
+            }
+        }
+
+        function sendLivePreview() {
+            if (!editorInitialized) return;
+
+            const layoutData = exportLayout();
+            socket.emit('previewGraphic', {
+                layoutData: layoutData,
+                timestamp: Date.now()
+            });
+        }
+
+        function exportLayout() {
+            if (!layer) return { version: '1.0.0', width: 1920, height: 1080, objects: [] };
+
+            const children = layer.getChildren().filter(child => child !== transformer);
+
+            return {
+                version: '1.0.0',
+                width: 1920,
+                height: 1080,
+                objects: children.map(obj => ({
+                    type: obj.getClassName(),
+                    id: obj.id(),
+                    name: obj.name(),
+                    x: Math.max(0, Math.min(1920, obj.x())),
+                    y: Math.max(0, Math.min(1080, obj.y())),
+                    width: obj.width ? Math.min(1920, obj.width() * (obj.scaleX() || 1)) : null,
+                    height: obj.height ? Math.min(1080, obj.height() * (obj.scaleY() || 1)) : null,
+                    radius: obj.radius ? obj.radius() : null,
+                    rotation: obj.rotation(),
+                    fill: obj.fill ? obj.fill() : null,
+                    stroke: obj.stroke ? obj.stroke() : null,
+                    strokeWidth: obj.strokeWidth ? obj.strokeWidth() : null,
+                    opacity: obj.opacity(),
+                    visible: obj.visible(),
+                    text: obj.getClassName() === 'Text' ? obj.text() : null,
+                    fontSize: obj.fontSize ? obj.fontSize() : null,
+                    fontFamily: obj.fontFamily ? obj.fontFamily() : null,
+                    fontStyle: obj.fontStyle ? obj.fontStyle() : null,
+                    align: obj.align ? obj.align() : null,
+                    letterSpacing: obj.letterSpacing ? obj.letterSpacing() : null,
+                    lineHeight: obj.lineHeight ? obj.lineHeight() : null,
+                    points: obj.points ? obj.points() : null,
+                    entrance: obj.getAttr('entrance') || 'none',
+                    exit: obj.getAttr('exit') || 'none',
+                    duration: obj.getAttr('duration') || 1000,
+                    delay: obj.getAttr('delay') || 0,
+                    easing: obj.getAttr('easing') || 'power2.inOut',
+                    widgetType: obj.getAttr('widgetType') || null
+                }))
+            };
+        }
+
+        // ==========================================
+        // SAVE / EXPORT / IMPORT
+        // ==========================================
+
+        async function savePreset() {
+            if (!editorInitialized) {
+                showToast(I18N.t('editorNotReady'), 'error');
+                return;
+            }
+
+            const name = document.getElementById('presetName').value;
+            const layoutData = exportLayout();
+
+            // Generate thumbnail
+            const thumbnail = stage.toDataURL({
+                pixelRatio: 0.5,
+                mimeType: 'image/png'
+            });
+
+            const presetData = {
+                id: currentPresetId || 'preset_' + Date.now(),
+                name: name,
+                thumbnail: thumbnail,
+                layout_json: JSON.stringify(layoutData),
+                category: 'lower_third',
+                tags: ''
+            };
+
+            socket.emit('savePreset', presetData);
+            showToast(I18N.t('presetSavedOk'), 'success');
+        }
+
+        function exportPreset() {
+            if (!editorInitialized) {
+                showToast(I18N.t('editorNotReady'), 'error');
+                return;
+            }
+
+            const layoutData = exportLayout();
+            const dataStr = JSON.stringify({
+                version: '1.0.0',
+                exported_at: new Date().toISOString(),
+                preset: {
+                    name: document.getElementById('presetName').value,
+                    category: 'lower_third',
+                    layout: layoutData
+                }
+            }, null, 2);
+
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = document.getElementById('presetName').value + '.json';
+            a.click();
+            URL.revokeObjectURL(url);
+
+            showToast(I18N.t('presetExported'), 'success');
+        }
+
+        function importPreset(input) {
+            if (!editorInitialized) {
+                showToast(I18N.t('editorNotReady'), 'error');
+                return;
+            }
+
+            const file = input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (data.preset && data.preset.layout) {
+                        loadLayout(data.preset.layout);
+                        document.getElementById('presetName').value = data.preset.name || 'Imported Preset';
+                        showToast(I18N.t('presetImported'), 'success');
+                    }
+                } catch (error) {
+                    showToast(I18N.t('invalidFile'), 'error');
+                }
+            };
+            reader.readAsText(file);
+            input.value = '';
+        }
+
+        function loadLayout(layoutData) {
+            if (!editorInitialized || !layer) return;
+
+            // Clear current objects
+            layer.getChildren().filter(child => child !== transformer).forEach(child => {
+                if (child._clockInterval) clearInterval(child._clockInterval);
+                child.destroy();
+            });
+            objects = [];
+
+            // Create objects from layout data
+            layoutData.objects.forEach(objData => {
+                let obj;
+                const commonProps = {
+                    x: objData.x / 2,
+                    y: objData.y / 2,
+                    draggable: true,
+                    name: objData.name,
+                    id: objData.id,
+                    rotation: objData.rotation,
+                    opacity: objData.opacity,
+                    visible: objData.visible
+                };
+
+                try {
+                    switch(objData.type) {
+                        case 'Rect':
+                            if (!window.Konva.Rect) return;
+                            obj = new Konva.Rect({
+                                ...commonProps,
+                                width: objData.width / 2,
+                                height: objData.height / 2,
+                                fill: objData.fill,
+                                stroke: objData.stroke,
+                                strokeWidth: objData.strokeWidth / 2
+                            });
+                            break;
+                        case 'Circle':
+                            if (!window.Konva.Circle) return;
+                            obj = new Konva.Circle({
+                                ...commonProps,
+                                radius: objData.radius / 2,
+                                fill: objData.fill,
+                                stroke: objData.stroke,
+                                strokeWidth: objData.strokeWidth / 2
+                            });
+                            break;
+                        case 'Text':
+                            if (!window.Konva.Text) return;
+                            obj = new Konva.Text({
+                                ...commonProps,
+                                text: objData.text,
+                                fontSize: objData.fontSize / 2,
+                                fontFamily: objData.fontFamily,
+                                fontStyle: objData.fontWeight || objData.fontStyle,
+                                fill: objData.fill,
+                                align: objData.align,
+                                letterSpacing: objData.letterSpacing,
+                                lineHeight: objData.lineHeight
+                            });
+                            break;
+                        case 'Line':
+                            if (!window.Konva.Line) return;
+                            obj = new Konva.Line({
+                                ...commonProps,
+                                points: objData.points.map(p => p / 2),
+                                stroke: objData.stroke,
+                                strokeWidth: objData.strokeWidth / 2
+                            });
+                            break;
+                    }
+
+                    if (obj) {
+                        obj.setAttr('entrance', objData.entrance || 'none');
+                        obj.setAttr('exit', objData.exit || 'none');
+                        obj.setAttr('duration', objData.duration || 1000);
+                        obj.setAttr('delay', objData.delay || 0);
+                        obj.setAttr('easing', objData.easing || 'power2.inOut');
+                        obj.setAttr('widgetType', objData.widgetType || null);
+
+                        layer.add(obj);
+                        objects.push(obj);
+                    }
+                } catch (error) {
+                    console.error('[Editor] Failed to load object:', error);
+                }
+            });
+
+            layer.draw();
+            updateLayersList();
+        }
+
+        function addAnimationBlock(type) {
+            showToast(type + ' animation block added to timeline', 'info');
+        }
+
+        // ==========================================
+        // TOAST & UTILITIES
+        // ==========================================
+
+        function showToast(message, type) {
+            const container = document.createElement('div');
+            container.className = 'fixed bottom-4 right-4 z-50';
+
+            const colors = {
+                success: 'bg-green-500/10 border-green-500/20 text-green-400',
+                error: 'bg-red-500/10 border-red-500/20 text-red-400',
+                info: 'bg-blue-500/10 border-blue-500/20 text-blue-400',
+                warning: 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400'
+            };
+
+            const icons = {
+                success: 'fa-check-circle',
+                error: 'fa-exclamation-circle',
+                info: 'fa-info-circle',
+                warning: 'fa-exclamation-triangle'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = 'flex items-center space-x-3 px-4 py-3 rounded-lg border ' + colors[type] + ' backdrop-blur-sm shadow-lg transform translate-x-full transition-transform duration-300';
+            toast.innerHTML = '<i class="fas ' + icons[type] + '"></i><span class="text-sm font-medium">' + message + '</span>';
+
+            container.appendChild(toast);
+            document.body.appendChild(container);
+
+            setTimeout(() => toast.classList.remove('translate-x-full'), 100);
+            setTimeout(() => {
+                toast.classList.add('translate-x-full');
+                setTimeout(() => container.remove(), 300);
+            }, 3000);
+        }
+
+        // ==========================================
+        // SOCKET EVENTS
+        // ==========================================
+
+        socket.on('connect', () => {
+            console.log('[Editor] Socket connected');
+            socket.emit('register', { clientType: 'editor' });
+        });
+
+        socket.on('presetSaved', (data) => {
+            if (data.success) {
+                currentPresetId = data.id;
+            }
+        });
+
+        // ==========================================
+        // LOAD PRESET FROM URL
+        // ==========================================
+
+        async function loadPresetFromURL() {
+            if (!editorInitialized) return;
+
+            const urlParams = new URLSearchParams(window.location.search);
+            const presetId = urlParams.get('id');
+
+            if (presetId) {
+                try {
+                    const response = await fetch('/api/presets/' + presetId);
+                    const result = await response.json();
+
+                    if (result.success && result.data) {
+                        const preset = result.data;
+                        currentPresetId = preset.id;
+                        document.getElementById('presetName').value = preset.name;
+
+                        if (preset.layout_json) {
+                            const layoutData = JSON.parse(preset.layout_json);
+                            loadLayout(layoutData);
+                        }
+
+                        showToast('Preset loaded', 'success');
+                    }
+                } catch (error) {
+                    console.error('[Editor] Error loading preset:', error);
+                    showToast(I18N.t('failedLoadPreset'), 'error');
+                }
+            }
+        }
+
+        // ==========================================
+        // KEYBOARD SHORTCUTS
+        // ==========================================
+
+        document.addEventListener('keydown', (e) => {
+            if (!editorInitialized) return;
+
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (selectedObject && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+                    deleteLayer();
+                }
+            }
+
+            if (e.ctrlKey || e.metaKey) {
+                if (e.key === 's') {
+                    e.preventDefault();
+                    savePreset();
+                }
+                if (e.key === 'd') {
+                    e.preventDefault();
+                    deselectObject();
+                }
+            }
+
+            // Tool shortcuts
+            if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+                switch(e.key.toLowerCase()) {
+                    case 'v': setTool('select'); break;
+                    case 'r': setTool('rectangle'); break;
+                    case 'c': setTool('circle'); break;
+                    case 't': setTool('text'); break;
+                    case 'i': setTool('image'); break;
+                    case 'l': setTool('line'); break;
+                }
+            }
+        });
+
+        // ==========================================
+        // Language highlight
+    document.getElementById('lang-' + I18N.currentLang).classList.add('bg-obs-accent', 'text-white');
+    
+    // STARTUP
+        // ==========================================
+
+        // Wait for DOM and all scripts to load
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function() {
+                console.log('[Editor] DOM loaded, initializing...');
+                try {
+                    initStage();
+                    loadPresetFromURL();
+                } catch (e) {
+                    console.error('[Editor] Startup failed:', e);
+                }
+            });
+        } else {
+            console.log('[Editor] DOM already loaded, initializing immediately...');
+            try {
+                initStage();
+                loadPresetFromURL();
+            } catch (e) {
+                console.error('[Editor] Startup failed:', e);
+            }
+        }
+    </script>
+</body>
+</html>
